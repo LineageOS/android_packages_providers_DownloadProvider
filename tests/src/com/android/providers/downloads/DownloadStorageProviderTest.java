@@ -16,10 +16,21 @@
 
 package com.android.providers.downloads;
 
+import android.content.ContentResolver;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.pm.ProviderInfo;
+import android.content.res.AssetFileDescriptor;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.os.Environment;
+import android.os.ParcelFileDescriptor;
+import android.os.Process;
+import android.provider.MediaStore;
 import android.test.InstrumentationTestCase;
+import android.test.mock.MockContentProvider;
+import android.test.mock.MockContentResolver;
 
 import java.io.File;
 import java.io.FileNotFoundException;
@@ -241,6 +252,110 @@ public class DownloadStorageProviderTest extends InstrumentationTestCase {
             assertFalse("DownloadStorageProvider should NOT hide valid path on secondary volume \""
                             + docId + "\"",
                     mDownloadStorageProvider.shouldHideDocument(docId));
+        }
+    }
+
+    public void testOpenDocumentMediaStoreDownloadPassesCallingUid() throws Exception {
+        final MockContentResolver resolver = new MockContentResolver();
+        final MediaStoreMockContentProvider mockProvider = new MediaStoreMockContentProvider();
+        resolver.addProvider(MediaStore.AUTHORITY, mockProvider);
+
+        final TestContext testContext = new TestContext(mTargetContext, resolver);
+        final DownloadStorageProvider provider = new DownloadStorageProvider();
+        final ProviderInfo providerInfo = new ProviderInfo();
+        providerInfo.authority = Constants.STORAGE_AUTHORITY;
+        providerInfo.grantUriPermissions = true;
+        providerInfo.exported = true;
+
+        getInstrumentation()
+                .runOnMainSync(() -> provider.attachInfoForTesting(testContext, providerInfo));
+
+        final String docId = "msf:12345";
+        final CancellationSignal signal = new CancellationSignal();
+        provider.openDocument(docId, "r", signal);
+
+        assertEquals(
+                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL, 12345),
+                mockProvider.mLastUri);
+        assertEquals("*/*", mockProvider.mLastMimeType);
+        assertNotNull(mockProvider.mLastOpts);
+        assertEquals(
+                Process.myUid(),
+                mockProvider.mLastOpts.getInt(MediaStore.EXTRA_MEDIA_CAPABILITIES_UID));
+    }
+
+    public void testOpenDocumentMediaStoreDownloadWriteMode() throws Exception {
+        final MockContentResolver resolver = new MockContentResolver();
+        final MediaStoreMockContentProvider mockProvider = new MediaStoreMockContentProvider();
+        resolver.addProvider(MediaStore.AUTHORITY, mockProvider);
+
+        final TestContext testContext = new TestContext(mTargetContext, resolver);
+        final DownloadStorageProvider provider = new DownloadStorageProvider();
+        final ProviderInfo providerInfo = new ProviderInfo();
+        providerInfo.authority = Constants.STORAGE_AUTHORITY;
+        providerInfo.grantUriPermissions = true;
+        providerInfo.exported = true;
+
+        getInstrumentation()
+                .runOnMainSync(() -> provider.attachInfoForTesting(testContext, providerInfo));
+
+        final String docId = "msf:12345";
+        final CancellationSignal signal = new CancellationSignal();
+        provider.openDocument(docId, "w", signal);
+
+        assertEquals(
+                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL, 12345),
+                mockProvider.mLastOpenFileUri);
+        assertEquals("w", mockProvider.mLastOpenFileMode);
+        assertNull(mockProvider.mLastOpts);
+    }
+
+    private static class TestContext extends ContextWrapper {
+        private final ContentResolver mResolver;
+
+        TestContext(Context base, ContentResolver resolver) {
+            super(base);
+            mResolver = resolver;
+        }
+
+        @Override
+        public ContentResolver getContentResolver() {
+            return mResolver;
+        }
+    }
+
+    private static class MediaStoreMockContentProvider extends MockContentProvider {
+        Uri mLastUri;
+        String mLastMimeType;
+        Bundle mLastOpts;
+        Uri mLastOpenFileUri;
+        String mLastOpenFileMode;
+
+        @Override
+        public AssetFileDescriptor openTypedAssetFile(
+                Uri uri, String mimeTypeFilter, Bundle opts, CancellationSignal signal) {
+            mLastUri = uri;
+            mLastMimeType = mimeTypeFilter;
+            mLastOpts = opts;
+            return null;
+        }
+
+        @Override
+        public AssetFileDescriptor openTypedAssetFile(
+                Uri uri, String mimeTypeFilter, Bundle opts) {
+            return openTypedAssetFile(uri, mimeTypeFilter, opts, null);
+        }
+
+        @Override
+        public ParcelFileDescriptor openFile(Uri uri, String mode, CancellationSignal signal) {
+            mLastOpenFileUri = uri;
+            mLastOpenFileMode = mode;
+            return null;
+        }
+
+        @Override
+        public ParcelFileDescriptor openFile(Uri uri, String mode) {
+            return openFile(uri, mode, null);
         }
     }
 }
