@@ -30,6 +30,7 @@ import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.Context;
 import android.content.UriPermission;
+import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.database.MatrixCursor.RowBuilder;
@@ -650,6 +651,7 @@ public class DownloadStorageProvider extends FileSystemProvider {
     @Override
     public ParcelFileDescriptor openDocument(String docId, String mode, CancellationSignal signal)
             throws FileNotFoundException {
+        final int callingUid = Binder.getCallingUid();
         // Delegate to real provider
         final long token = Binder.clearCallingIdentity();
         try {
@@ -661,11 +663,23 @@ public class DownloadStorageProvider extends FileSystemProvider {
             final Uri contentUri;
             if (isMediaStoreDownload(docId)) {
                 contentUri = getMediaStoreUriForQuery(docId);
+                if (mode == null || !mode.contains("w")) {
+                    final Bundle opts = new Bundle();
+                    opts.putInt(MediaStore.EXTRA_MEDIA_CAPABILITIES_UID, callingUid);
+                    final AssetFileDescriptor afd =
+                            resolver.openTypedAssetFileDescriptor(contentUri, "*/*", opts, signal);
+                    if (afd == null) {
+                        return null;
+                    }
+                    return afd.getParcelFileDescriptor();
+                } else {
+                    return resolver.openFileDescriptor(contentUri, mode, signal);
+                }
             } else {
                 final long id = Long.parseLong(docId);
                 contentUri = mDm.getDownloadUri(id);
+                return resolver.openFileDescriptor(contentUri, mode, signal);
             }
-            return resolver.openFileDescriptor(contentUri, mode, signal);
         } finally {
             Binder.restoreCallingIdentity(token);
         }
